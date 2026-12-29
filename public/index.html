@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>คาราโอเกะปีใหม่ 2027</title>
+<link href="https://fonts.googleapis.com/css2?family=Chonburi&family=Mitr:wght@300;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#14082e;--card:#22104a;--pink:#ff3ea5;--cyan:#2ee6ff;--lime:#d4ff3a}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:radial-gradient(ellipse at 50% -20%,#4a1580,var(--bg) 65%) fixed var(--bg);color:#fff;font:300 16px/1.5 Mitr,sans-serif}
+main{max-width:1400px;margin:auto;padding:16px}
+h1{font:400 clamp(28px,5vw,54px)/1.4 Chonburi,serif;text-align:center;margin:8px 0;text-shadow:0 0 8px var(--pink),0 0 28px var(--pink)}
+button,input{font:inherit;border-radius:12px;padding:10px 16px;border:2px solid var(--cyan);background:transparent;color:#fff}
+button{cursor:pointer}button:hover,button:focus-visible{box-shadow:0 0 14px var(--cyan)}
+.main{background:var(--pink);border-color:var(--pink);font-weight:500}
+input{width:100%;margin:6px 0}
+.box{background:var(--card);border-radius:18px;padding:16px;margin:12px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:10px 0}
+.screen .grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(280px,1fr);gap:16px}
+@media(max-width:800px){.screen .grid{grid-template-columns:1fr}}
+.video{aspect-ratio:16/9;background:#000;border-radius:18px;overflow:hidden;box-shadow:0 0 30px var(--cyan)}
+.video iframe{width:100%;height:100%;border:0}
+#qr{background:#fff;padding:12px;width:204px;margin:auto;border-radius:14px}
+li{margin:8px 0;overflow-wrap:anywhere}li small{color:var(--cyan);display:block}
+li button{padding:2px 10px;margin:2px 4px 0 0}
+#msg{color:var(--lime);text-align:center;min-height:24px}
+footer{text-align:center;padding:24px;opacity:.8}a{color:var(--cyan)}
+</style>
+</head>
+<body>
+<main>
+<h1>คาราโอเกะข้ามปี 2027</h1>
+<div id="msg" role="status"></div>
+<div id="home" class="row"><button class="main" id="create">เปิดห้องบนจอนี้</button></div>
+<div id="room" class="grid" hidden>
+  <section>
+    <div id="video" class="video" hidden><div id="player"></div></div>
+    <h2 id="now"></h2>
+    <div id="admin" class="row" hidden></div>
+    <form id="add" class="box">
+      <input id="name" maxlength="24" placeholder="ชื่อเล่น" aria-label="ชื่อเล่น">
+      <input id="url" placeholder="วางลิงก์ YouTube ที่นี่" aria-label="ลิงก์ YouTube" required>
+      <button class="main">เพิ่มเข้าคิว</button>
+    </form>
+  </section>
+  <aside>
+    <div id="invite" class="box" hidden><div id="qr"></div><p style="text-align:center">สแกนเพื่อขอเพลง ห้อง <b id="code"></b></p><div class="row"><button id="copy">คัดลอกลิงก์รีโมทผู้ดูแล</button></div></div>
+    <div class="box"><h3>คิวถัดไป</h3><ol id="queue"></ol></div>
+  </aside>
+</div>
+</main>
+<footer>แรงบันดาลใจจาก <a href="https://github.com/Tonwalter888/WaterMusic" target="_blank" rel="noopener">WaterMusic โดย Tonwalter888</a> (GPL-3.0)</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search), code = q.get('r'), screenMode = q.has('screen');
+const store = { get: k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+const pid = store.get('pid') || Math.random().toString(36).slice(2) + Date.now().toString(36);
+store.set('pid', pid);
+const hashKey = new URLSearchParams(location.hash.slice(1)).get('k');
+if (hashKey) { store.set('key:' + code, hashKey); history.replaceState(null, '', location.search); }
+const key = store.get('key:' + code);
+let state, player, ready = false, loaded = '', restarts = 0;
+const say = t => { $('msg').textContent = t; };
+
+async function api(action, extra = {}) {
+  try {
+    const res = await fetch('/api', { method: 'POST', body: JSON.stringify({ action, code, key, pid, ...extra }) });
+    const data = await res.json();
+    if (!res.ok) throw Error(data.error);
+    say(''); return data;
+  } catch (e) { say(e.message); }
+}
+const button = (text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = fn; return b; };
+
+$('create').onclick = async () => {
+  const d = await api('create');
+  if (d) { store.set('key:' + d.code, d.key); location.search = '?screen&r=' + d.code; }
+};
+$('name').value = store.get('name');
+$('add').onsubmit = async e => {
+  e.preventDefault(); store.set('name', $('name').value);
+  const b = e.submitter; b.disabled = true;
+  if (await api('add', { url: $('url').value, name: $('name').value })) { $('url').value = ''; say('เพิ่มเพลงแล้ว'); }
+  b.disabled = false;
+};
+
+function sync() {
+  if (!ready || !state) return;
+  const c = state.current;
+  if (!c) { if (loaded) player.stopVideo(); loaded = ''; return; }
+  player.setVolume(state.vol);
+  if (loaded !== c.id) { loaded = c.id; restarts = state.restart; player.loadVideoById(c.v); }
+  else if (restarts !== state.restart) { restarts = state.restart; player.seekTo(0, true); }
+  state.paused ? player.pauseVideo() : player.playVideo();
+}
+
+function render() {
+  const s = state;
+  $('now').textContent = s.current ? `กำลังร้อง: ${s.current.title} (${s.current.by})` : 'คิวว่าง ใครจะเปิดไมค์คนแรก';
+  $('queue').replaceChildren(...s.queue.map(x => {
+    const li = document.createElement('li'), by = document.createElement('small');
+    li.textContent = x.title; by.textContent = x.by; li.append(by);
+    if (s.admin) li.append(button('เลื่อนขึ้น', () => api('up', { id: x.id })));
+    if (s.admin || x.mine) li.append(button('ลบ', () => api('remove', { id: x.id })));
+    return li;
+  }));
+  $('admin').hidden = !s.admin;
+  if (s.admin) $('admin').replaceChildren(
+    button(s.paused ? 'เล่นต่อ' : 'หยุดชั่วคราว', () => api('pause')),
+    button('ข้ามเพลง', () => s.current && api('next', { id: s.current.id })),
+    button('เริ่มเพลงใหม่', () => api('restart')),
+    button('เบาลง', () => api('vol', { d: -1 })), button('ดังขึ้น ' + s.vol, () => api('vol', { d: 1 })),
+    button('จำกัดคนละ: ' + (s.limit || 'ไม่จำกัด'), () => api('limit')),
+    button(s.locked ? 'เปิดรับเพลง' : 'ปิดรับเพลง', () => api('lock')),
+    button('ล้างคิว', e => confirmTap(e.target, 'clear')),
+    button('ปิดห้อง', e => confirmTap(e.target, 'close')));
+  sync();
+}
+function confirmTap(b, action) {
+  if (b.dataset.sure) return api(action);
+  b.dataset.sure = 1; b.textContent = 'แตะอีกครั้งเพื่อยืนยัน';
+}
+
+if (code) {
+  $('home').hidden = true; $('room').hidden = false;
+  const es = new EventSource('/events?' + new URLSearchParams({ code, pid, key }));
+  es.onmessage = e => { state = JSON.parse(e.data); render(); };
+  es.addEventListener('closed', () => { es.close(); $('room').hidden = true; $('home').hidden = false; say('ห้องนี้ปิดแล้ว'); });
+  es.onerror = () => say('กำลังเชื่อมต่อใหม่');
+  es.onopen = () => say('');
+  if (screenMode && key) {
+    document.body.className = 'screen';
+    $('video').hidden = $('invite').hidden = false; $('code').textContent = code;
+    const join = location.origin + '/?r=' + code;
+    if (window.QRCode) new QRCode($('qr'), { text: join, width: 180, height: 180 });
+    else $('qr').textContent = join;
+    $('copy').onclick = () => navigator.clipboard.writeText(join + '#k=' + key).then(() => say('คัดลอกแล้ว ส่งให้ผู้ดูแลเท่านั้น'));
+    window.onYouTubeIframeAPIReady = () => {
+      const skip = () => state && state.current && state.current.id === loaded && api('next', { id: loaded });
+      player = new YT.Player('player', { playerVars: { autoplay: 1, playsinline: 1 }, events: {
+        onReady: () => { ready = true; sync(); },
+        onStateChange: e => e.data === 0 && skip(),
+        onError: () => { say('คลิปเล่นไม่ได้ กำลังข้าม'); setTimeout(skip, 2000); } } });
+    };
+    const tag = document.createElement('script'); tag.src = 'https://www.youtube.com/iframe_api'; document.head.append(tag);
+    setInterval(() => fetch('/healthz'), 240000);
+  }
+}
+</script>
+</body>
+</html>
